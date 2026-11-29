@@ -170,6 +170,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         public override async Task<byte[]> ExportAESCBCKey(PortableAESCBCKey key)
         {
             if (key is not BrowserWASMAESCBCKey jsKey) throw new NotImplementedException();
+            jsKey.EnsureExtractable("secret key");
             using var ret = await SubtleCrypto.ExportKeyRaw(jsKey.Key);
             return ret.ReadBytes();
         }

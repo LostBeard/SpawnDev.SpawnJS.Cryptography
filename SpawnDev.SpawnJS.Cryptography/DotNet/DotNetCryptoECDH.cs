@@ -22,7 +22,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         {
             var eccurve = NamedCurveToECCurve(namedCurve);
             var key = ECDiffieHellman.Create(eccurve);
-            return Task.FromResult<PortableECDHKey>(new DotNetECDHKey(key));
+            return Task.FromResult<PortableECDHKey>(new DotNetECDHKey(key, extractable));
         }
         /// <summary>
         /// Exports the public key in Spki format
@@ -44,6 +44,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         public override Task<byte[]> ExportPrivateKeyPkcs8(PortableECDHKey key)
         {
             if (key is not DotNetECDHKey keyNet) throw new NotImplementedException();
+            keyNet.EnsureExtractable("private key");
             return Task.FromResult(keyNet.Key.ExportPkcs8PrivateKey());
         }
         /// <summary>
@@ -63,7 +64,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         {
             var key = ECDiffieHellman.Create();
             key.ImportSubjectPublicKeyInfo(publicKeySpki, out _);
-            return Task.FromResult<PortableECDHKey>(new DotNetECDHKey(key));
+            return Task.FromResult<PortableECDHKey>(new DotNetECDHKey(key, extractable));
         }
         /// <summary>
         /// Import an ECDH public and private key
@@ -83,7 +84,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         {
             var key = ECDiffieHellman.Create();
             key.ImportPkcs8PrivateKey(privateKeyPkcs8, out _);
-            return Task.FromResult<PortableECDHKey>(new DotNetECDHKey(key));
+            return Task.FromResult<PortableECDHKey>(new DotNetECDHKey(key, extractable));
         }
         /// <summary>
         /// Creates a shared secret that is cross-platform compatible

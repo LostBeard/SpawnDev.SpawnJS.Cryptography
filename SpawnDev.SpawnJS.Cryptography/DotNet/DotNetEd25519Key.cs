@@ -14,6 +14,8 @@ namespace SpawnDev.SpawnJS.Cryptography.DotNet
         /// <summary>
         /// Create a key pair (seed + public key)
         /// </summary>
+        /// <summary>A key with the given extractability (see <see cref="PortableKey.Extractable"/>).</summary>
+        public DotNetEd25519Key(byte[] seed, byte[] publicKey, bool extractable) : this(seed, publicKey) { Extractable = extractable; }
         public DotNetEd25519Key(byte[] seed, byte[] publicKey)
         {
             Seed = seed;

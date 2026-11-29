@@ -357,6 +357,41 @@
         if (!verified) throw new Exception("Browser (BrowserWASMCrypto) failed to verify Server Ed25519 signature");
     }
 
+    /// <summary>
+    /// A non-extractable key refuses every secret export the SAME way on both platforms: the identical probe
+    /// (BrowserWasmDemo/Shared/NonExtractableProbe.cs) runs here on BrowserWASMCrypto and on the test server on DotNetCrypto.
+    /// Every non-extractable case (AES-CBC, ECDH, ECDSA, Ed25519; generated and imported) must refuse with
+    /// InvalidOperationException and PortableKey.NotExtractableMessage on both, and every extractable control must export.
+    /// Before the fix DotNetCrypto exported all of them, and the browser threw a JSException (InvalidAccessError).
+    /// </summary>
+    [TestMethod]
+    public async Task CrossPlatform_NonExtractable_SameRefusal()
+    {
+        var browser = await BrowserWasmDemo.Shared.NonExtractableProbe.RunAsync(BrowserWASMCrypto);
+        var server = await Http.GetFromJsonAsync<List<BrowserWasmDemo.Shared.ExportAttempt>>("api/CryptographyTest/NonExtractableProbe")
+            ?? throw new Exception("the server probe returned nothing");
+        if (browser.Count != server.Count || browser.Count != 12) throw new Exception($"probe case counts differ or are wrong: browser {browser.Count}, server {server.Count}, expected 12");
+        var problems = new List<string>();
+        for (int i = 0; i < browser.Count; i++)
+        {
+            var b = browser[i]; var s = server[i];
+            if (b.Case != s.Case) { problems.Add($"case order differs: '{b.Case}' vs '{s.Case}'"); continue; }
+            foreach (var (side, a) in new[] { ("browser", b), ("desktop", s) })
+            {
+                if (a.ExpectExported)
+                {
+                    if (!a.Exported) problems.Add($"{a.Case} [{side}]: the extractable control did not export ({a.ExceptionType}: {a.Message})");
+                }
+                else if (a.Exported) problems.Add($"{a.Case} [{side}]: a non-extractable key was EXPORTED");
+                else if (a.ExceptionType != typeof(InvalidOperationException).FullName || a.Message != a.ExpectedMessage)
+                    problems.Add($"{a.Case} [{side}]: refused with {a.ExceptionType}: '{a.Message}', expected InvalidOperationException: '{a.ExpectedMessage}'");
+            }
+            if (!b.ExpectExported && (b.ExceptionType != s.ExceptionType || b.Message != s.Message))
+                problems.Add($"{b.Case}: the platforms refused differently (browser {b.ExceptionType}: '{b.Message}'; desktop {s.ExceptionType}: '{s.Message}')");
+        }
+        if (problems.Count > 0) throw new Exception(string.Join(" | ", problems));
+    }
+
     // ==================== Helpers for HTTP calls ====================
     class CrossPlatformSignResult
     {

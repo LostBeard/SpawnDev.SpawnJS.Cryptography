@@ -34,7 +34,7 @@ namespace SpawnDev.SpawnJS.Cryptography
                 }
             }
             var (publicKey, seed) = Ed25519Managed.GenerateKeyPair();
-            return new DotNetEd25519Key(seed, publicKey);
+            return new DotNetEd25519Key(seed, publicKey, extractable);
         }
         /// <summary>
         /// Exports the public key in Spki format
@@ -62,6 +62,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         {
             if (key is BrowserWASMEd25519Key keyJS)
             {
+                keyJS.EnsureExtractable("private key");
                 using var privateKey = keyJS.Key.PrivateKey;
                 using var arrayBuffer = await SubtleCrypto!.ExportKeyPkcs8(privateKey!);
                 return arrayBuffer.ReadBytes();
@@ -69,6 +70,7 @@ namespace SpawnDev.SpawnJS.Cryptography
             if (key is DotNetEd25519Key keyNet)
             {
                 if (keyNet.Seed == null) throw new InvalidOperationException("Key does not contain a private key");
+                keyNet.EnsureExtractable("private key");
                 return Ed25519Managed.EncodePkcs8(keyNet.Seed);
             }
             throw new NotImplementedException();
@@ -127,7 +129,7 @@ namespace SpawnDev.SpawnJS.Cryptography
             }
             var pubBytes = Ed25519Managed.DecodeSpki(publicKeySpkiData);
             var seed = Ed25519Managed.DecodePkcs8(privateKeyPkcs8Data);
-            return new DotNetEd25519Key(seed, pubBytes);
+            return new DotNetEd25519Key(seed, pubBytes, extractable);
         }
         /// <summary>
         /// Sign data using an Ed25519 key

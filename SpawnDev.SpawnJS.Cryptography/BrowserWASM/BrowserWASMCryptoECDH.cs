@@ -46,6 +46,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         public override async Task<byte[]> ExportPrivateKeyPkcs8(PortableECDHKey key)
         {
             if (key is not BrowserWASMECDHKey keyJS) throw new NotImplementedException();
+            keyJS.EnsureExtractable("private key");
             using var privateKey = keyJS.Key.PrivateKey;
             using var arrayBuffer = await SubtleCrypto!.ExportKeyPkcs8(privateKey!);
             return arrayBuffer.ReadBytes();

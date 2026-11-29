@@ -18,7 +18,7 @@ namespace SpawnDev.SpawnJS.Cryptography
             aes.Padding = PaddingMode.PKCS7;
             aes.KeySize = keySize;
             aes.GenerateKey();
-            return Task.FromResult<PortableAESCBCKey>(new DotNetAESCBCKey(aes));
+            return Task.FromResult<PortableAESCBCKey>(new DotNetAESCBCKey(aes, extractable));
         }
         /// <summary>
         /// Encrypt data using an AES-CBC key
@@ -136,7 +136,7 @@ namespace SpawnDev.SpawnJS.Cryptography
             key.Key = rawKey;
             key.Padding = PaddingMode.PKCS7;
             key.Mode = CipherMode.CBC;
-            return Task.FromResult<PortableAESCBCKey>(new DotNetAESCBCKey(key));
+            return Task.FromResult<PortableAESCBCKey>(new DotNetAESCBCKey(key, extractable));
         }
         /// <summary>
         /// Export an AES-CBC key
@@ -147,6 +147,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         public override Task<byte[]> ExportAESCBCKey(PortableAESCBCKey key)
         {
             if (key is not DotNetAESCBCKey nKey) throw new NotImplementedException();
+            nKey.EnsureExtractable("secret key");
             return Task.FromResult(nKey.Key.Key);
         }
     }

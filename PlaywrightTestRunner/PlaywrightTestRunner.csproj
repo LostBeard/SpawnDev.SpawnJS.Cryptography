@@ -18,6 +18,11 @@
 		</Content>
 	</ItemGroup>
 
+	<!-- The same probe the browser runs (BrowserWasmDemo/Shared), so CrossPlatform_NonExtractable compares identical code. -->
+	<ItemGroup>
+		<Compile Include="..\BrowserWasmDemo\Shared\NonExtractableProbe.cs" Link="Shared\NonExtractableProbe.cs" />
+	</ItemGroup>
+
 	<ItemGroup>
 		<PackageReference Include="coverlet.collector" Version="6.0.4" />
 		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />

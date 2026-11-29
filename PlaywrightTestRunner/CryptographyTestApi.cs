@@ -81,6 +81,9 @@ namespace PlaywrightTestRunner
                 using var browserKey = await crypto.ImportEd25519Key(args.PublicKeySpki);
                 return await crypto.Verify(browserKey, args.Data, args.Signature);
             });
+
+            // DotNetCrypto's side of CrossPlatform_NonExtractable_SameRefusal: the identical probe the browser runs.
+            api.MapGet("/NonExtractableProbe", async () => await BrowserWasmDemo.Shared.NonExtractableProbe.RunAsync(crypto));
         }
     }
 

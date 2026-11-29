@@ -17,7 +17,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         {
             var eccurve = NamedCurveToECCurve(namedCurve);
             var key = ECDsa.Create(eccurve);
-            return Task.FromResult<PortableECDSAKey>(new DotNetECDSAKey(key));
+            return Task.FromResult<PortableECDSAKey>(new DotNetECDSAKey(key, extractable));
         }
         /// <summary>
         /// Exports the public key in Spki format
@@ -39,6 +39,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         public override Task<byte[]> ExportPrivateKeyPkcs8(PortableECDSAKey key)
         {
             if (key is not DotNetECDSAKey keyNet) throw new NotImplementedException();
+            keyNet.EnsureExtractable("private key");
             return Task.FromResult(keyNet.Key.ExportPkcs8PrivateKey());
         }
         /// <summary>
@@ -53,7 +54,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         {
             var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(publicKeySpkiData, out _);
-            return Task.FromResult<PortableECDSAKey>(new DotNetECDSAKey(key));
+            return Task.FromResult<PortableECDSAKey>(new DotNetECDSAKey(key, extractable));
         }
         /// <summary>
         /// Import an ECDSA public and private key
@@ -69,7 +70,7 @@ namespace SpawnDev.SpawnJS.Cryptography
             var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(publicKeySpkiData, out _);
             key.ImportPkcs8PrivateKey(privateKeyPkcs8Data, out _);
-            return Task.FromResult<PortableECDSAKey>(new DotNetECDSAKey(key));
+            return Task.FromResult<PortableECDSAKey>(new DotNetECDSAKey(key, extractable));
         }
         /// <summary>
         /// Verify a data signature

@@ -20,6 +20,8 @@ namespace SpawnDev.SpawnJS.Cryptography.DotNet
         /// Create a new instance
         /// </summary>
         /// <param name="key"></param>
+        /// <summary>A key with the given extractability (see <see cref="PortableKey.Extractable"/>).</summary>
+        public DotNetECDHKey(ECDiffieHellman key, bool extractable) : this(key) { Extractable = extractable; }
         public DotNetECDHKey(ECDiffieHellman key)
         {
             Key = key;

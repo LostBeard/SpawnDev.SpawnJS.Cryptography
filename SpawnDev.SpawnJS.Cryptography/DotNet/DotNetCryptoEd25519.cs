@@ -13,7 +13,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         public override Task<PortableEd25519Key> GenerateEd25519Key(bool extractable = true)
         {
             var (publicKey, seed) = Ed25519Managed.GenerateKeyPair();
-            return Task.FromResult<PortableEd25519Key>(new DotNetEd25519Key(seed, publicKey));
+            return Task.FromResult<PortableEd25519Key>(new DotNetEd25519Key(seed, publicKey, extractable));
         }
         /// <summary>
         /// Exports the public key in Spki format
@@ -34,6 +34,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         {
             if (key is not DotNetEd25519Key keyNet) throw new NotImplementedException();
             if (keyNet.Seed == null) throw new InvalidOperationException("Key does not contain a private key");
+            keyNet.EnsureExtractable("private key");
             return Task.FromResult(Ed25519Managed.EncodePkcs8(keyNet.Seed));
         }
         /// <summary>
@@ -58,7 +59,7 @@ namespace SpawnDev.SpawnJS.Cryptography
         {
             var publicKey = Ed25519Managed.DecodeSpki(publicKeySpkiData);
             var seed = Ed25519Managed.DecodePkcs8(privateKeyPkcs8Data);
-            return Task.FromResult<PortableEd25519Key>(new DotNetEd25519Key(seed, publicKey));
+            return Task.FromResult<PortableEd25519Key>(new DotNetEd25519Key(seed, publicKey, extractable));
         }
         /// <summary>
         /// Sign data using an Ed25519 key
