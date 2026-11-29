@@ -10,6 +10,7 @@ namespace SpawnDev.SpawnJS.Cryptography.DotNet
         /// <summary>
         /// The platform specific key
         /// </summary>
+        /// <remarks>The raw .NET key. Exporting through it bypasses <see cref="SpawnDev.SpawnJS.Cryptography.PortableKey.Extractable"/> (the portable export API refuses a non-extractable key, this object does not). Use the portable API; this property becomes internal at the next major version.</remarks>
         public Aes Key { get; protected set; }
         /// <summary>
         /// The key size
