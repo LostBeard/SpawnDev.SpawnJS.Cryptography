@@ -46,7 +46,7 @@ namespace PlaywrightTestRunner
         [OneTimeSetUp]
         public async Task StartApp()
         {
-            var unitTestPages = Environment.GetEnvironmentVariable("UnitTestPage") ?? "tests";
+            var unitTestPages = Environment.GetEnvironmentVariable("UnitTestPage") ?? "tests,keystore-reload";
             UnitTestPages = unitTestPages.Split(',', StringSplitOptions.TrimEntries).Distinct().ToArray();
 
             // get the directory that contains the project being tested

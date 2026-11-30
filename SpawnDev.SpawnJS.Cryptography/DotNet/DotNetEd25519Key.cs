@@ -16,6 +16,8 @@ namespace SpawnDev.SpawnJS.Cryptography.DotNet
         internal byte[]? Seed { get; }
         /// <summary>32-byte public key</summary>
         internal byte[] PublicKeyBytes { get; }
+        /// <summary>True when the key holds its 32-byte private seed; false for a public-only key.</summary>
+        public override bool HasPrivateKey => Seed != null;
         /// <summary>A key pair (seed + public key) with the given extractability (see <see cref="PortableKey.Extractable"/>).</summary>
         /// <param name="seed">32-byte private key seed</param>
         /// <param name="publicKey">32-byte public key</param>

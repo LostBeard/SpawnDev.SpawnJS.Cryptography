@@ -23,6 +23,17 @@ namespace SpawnDev.SpawnJS.Cryptography.BrowserWASM
             }
         }
         /// <summary>
+        /// True when the key pair holds a private CryptoKey (<c>Key.PrivateKey != null</c>).
+        /// </summary>
+        public override bool HasPrivateKey
+        {
+            get
+            {
+                using var privateKey = Key.PrivateKey;
+                return privateKey != null;
+            }
+        }
+        /// <summary>
         /// Key usages
         /// </summary>
         public override string[] Usages

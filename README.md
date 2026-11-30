@@ -14,6 +14,7 @@ Most of Microsoft's System.Security.Cryptography library is marked `[Unsupported
 - ECDSA - data signing and verification
 - Ed25519 - data signing and verification (EdDSA, RFC 8032)
 - SHA - data hashing
+- Key persistence - save an Ed25519 key (a device identity) and load it after a restart, non-extractable keys included
 
 ### PortableCrypto Classes
 The classes `DotNetCrypto`, `BrowserWASMCrypto`, and `BrowserWASMCrypto` all inherit from [`PortableCrypto`](#portablecrypto-abstract-class) to provide a shared interface to common cryptography methods regardless of the platform the app is being executed on.
@@ -186,6 +187,61 @@ Ed25519 uses a fixed curve (Curve25519) and fixed hash (SHA-512). No curve or ha
 
 #### `Task<bool> Verify(PortableEd25519Key key, byte[] data, byte[] signature)`
 - Verify an Ed25519 signature
+
+#### `bool PortableEd25519Key.HasPrivateKey`
+- True when the key holds a private key (it can sign); false for a public-only key (for example a peer's key imported from its SPKI), which can only verify. Independent of `Extractable`: a non-extractable key has a private key that cannot be exported.
+
+### Key persistence - Ed25519
+
+Keep a device's Ed25519 key across restarts without making it extractable.
+
+#### `Task SaveEd25519KeyAsync(PortableEd25519Key key, string name)`
+- Saves the key in this platform's key store under `name`, replacing any key saved under that name. The write is atomic: a reader sees the old key or the new one, never a partial one.
+- A public-only key (`HasPrivateKey` false) can be saved too, for example to pin a peer's public key.
+
+#### `Task<PortableEd25519Key?> LoadEd25519KeyAsync(string name)`
+- Loads the key saved under `name` with the extractability and the private / public-only state it was saved with. Returns `null` when nothing is saved under that name. The caller owns (and disposes) the key.
+
+#### `Task<bool> DeleteKeyAsync(string name)`
+- Deletes the key saved under `name`. Returns `true` when a key was deleted, `false` when none was saved under that name.
+
+Names are 1 to 100 characters from `A-Z a-z 0-9 . _ -`, must not start with `.`, and are case-sensitive on every platform. Anything else throws `ArgumentException`.
+
+```cs
+// first run: create the device key, non-extractable, and keep it
+var key = await crypto.LoadEd25519KeyAsync("device");
+if (key == null)
+{
+    key = await crypto.GenerateEd25519Key(extractable: false);
+    await crypto.SaveEd25519KeyAsync(key, "device");
+}
+// every later run loads the same key; it still cannot be exported
+var signature = await crypto.Sign(key, data);
+```
+
+#### Security model
+
+**Browser (`BrowserWASMCrypto`, WebCrypto Ed25519)**
+- The key is stored as its `CryptoKey` objects, by structured clone, in IndexedDB (database `SpawnDev.SpawnJS.Cryptography.Keys`, object store `ed25519`, keyed by name), in one readwrite transaction with strict durability. It is never exported.
+- A key created with `extractable: false` is still non-extractable after it is loaded: the browser does not let any script, this library included, read its private key bytes, from memory or from the store.
+- The store belongs to the origin. Any script running on the same origin can open it, load the stored `CryptoKey` and sign with it; it cannot export it. Keep untrusted script off the origin that holds the key.
+- At rest the browser keeps IndexedDB in its profile folder on disk; protecting that folder is up to the browser and the OS.
+- Clearing the site's data (or a private window closing) deletes the store, and with it the key.
+- Where there is no `indexedDB` (for example a .NET WebAssembly app running under Node), save, load and delete throw `NotSupportedException`.
+
+**Browser without WebCrypto Ed25519 (the managed fallback)**
+- The key is a managed `DotNetEd25519Key`; there is no `CryptoKey` to clone, so the only way to store it is as its SPKI and PKCS#8 bytes, which any script on the origin could read.
+- So only a key created with `extractable: true` is saved (its owner can export those bytes anyway); a non-extractable managed key is refused with `InvalidOperationException` (`BrowserWASMCrypto.ManagedNonExtractableSaveMessage`). A public-only managed key stores its SPKI only.
+- Loading a managed record imports it through the loading instance (extractable), so it becomes a WebCrypto key in a browser that has WebCrypto Ed25519. `IsWebCryptoEd25519SupportedAsync()` tells you which case you are in.
+
+**Desktop (`DotNetCrypto`)**
+- One file per key: `<KeyStoreDirectory>/ed25519/<hex of the UTF-8 name>.key` (hex so names that differ only in case stay distinct on case-insensitive file systems). `KeyStoreDirectory` defaults to `DotNetCrypto.DefaultKeyStoreDirectory`, `SpawnDev.SpawnJS.Cryptography/Keys` under the user's local application data folder (Windows `%LOCALAPPDATA%`, Linux `~/.local/share`, macOS `~/Library/Application Support`); set it per instance to keep an app's keys apart.
+- The file holds the key's SPKI and PKCS#8. It is written to a temporary file in the same folder, flushed to disk and renamed over the old one.
+- Windows: the SPKI and PKCS#8 are encrypted with DPAPI (`ProtectedData`, CurrentUser scope, the key name as entropy). Only the same Windows user account can decrypt them (DPAPI CurrentUser); a file copied or renamed to another key name does not load; a file that claims no protection is refused.
+- Linux and macOS: the file is created owner-only (0600) in an owner-only (0700) folder. It is protected by those file permissions alone: root, anyone who can act as that user, and anyone who can read the disk (unless the disk is encrypted) can read the key.
+- On every OS the boundary is the user account: any process running as that user can load the key (on Windows DPAPI CurrentUser decrypts for any process of that user), just as it could read the key from the memory of the process that holds it.
+- Non-extractable keys ARE saved. Saving into the library's own store is not an export: the private key bytes never reach the caller, and the loaded key is again non-extractable (`ExportPrivateKeyPkcs8` throws, as in 2.1.5). That is the same thing a browser does with a non-extractable `CryptoKey` saved to IndexedDB. Requiring `extractable: true` instead would make the device key exportable by any code that holds it, which is weaker than storing it.
+- A corrupt or tampered file, or one whose private key does not match its public key, throws `CryptographicException` on load.
 
 ### AES-GCM - Data Encryption
 

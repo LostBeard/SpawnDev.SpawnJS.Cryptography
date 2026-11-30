@@ -3,8 +3,8 @@
 REM test project's directory name
 SET "TestProjectDirName=BrowserWasmDemo"
 
-REM The page that serves the unit tests
-SET "UnitTestPage=tests"
+REM The pages that serve the unit tests, in order (keystore-reload checks a key saved by tests, after a page load)
+SET "UnitTestPage=tests,keystore-reload"
 
 REM save the original directory
 SET "OriginalDir=%CD%"

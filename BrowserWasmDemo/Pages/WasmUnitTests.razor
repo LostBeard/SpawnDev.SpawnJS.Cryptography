@@ -533,6 +533,199 @@
         if (problems.Count > 0) throw new Exception(string.Join(" | ", problems));
     }
 
+    // ==================== Key persistence (SaveEd25519KeyAsync / LoadEd25519KeyAsync / DeleteKeyAsync) ====================
+
+    /// <summary>
+    /// The key store contract on both platforms: the identical probe (BrowserWasmDemo/Shared/KeyStoreProbe.cs) runs here on
+    /// BrowserWASMCrypto (IndexedDB) and on the test server on DotNetCrypto (per-user files, DPAPI on Windows). Absent name =
+    /// null; a non-extractable key loads in a FRESH instance, still non-extractable (export refused), HasPrivateKey true, and
+    /// signs as the same key; extractable keys keep their PKCS#8; public-only keys save and load public-only; save replaces;
+    /// names differing only in case are distinct (the desktop file name is hex, so a case-insensitive file system cannot
+    /// merge them); delete returns true, then false; invalid names throw ArgumentException on save, load and delete.
+    /// </summary>
+    [TestMethod]
+    public async Task CrossPlatform_KeyStore_SameContract()
+    {
+        if (!await BrowserWASMCrypto.IsWebCryptoEd25519SupportedAsync())
+            throw new Exception("the WebCrypto Ed25519 probe says unsupported, but this harness's Chromium (137+) and Firefox (129+) support it");
+        var browser = await BrowserWasmDemo.Shared.KeyStoreProbe.RunAsync(BrowserWASMCrypto, () => new BrowserWASMCrypto(JS), "probe-" + Guid.NewGuid().ToString("N")[..8] + "-");
+        var server = await Http.GetFromJsonAsync<List<BrowserWasmDemo.Shared.KeyStoreStep>>("api/CryptographyTest/KeyStoreProbe")
+            ?? throw new Exception("the server probe returned nothing");
+        var problems = BrowserWasmDemo.Shared.KeyStoreProbe.Problems("browser", browser);
+        problems.AddRange(BrowserWasmDemo.Shared.KeyStoreProbe.Problems("desktop", server));
+        if (problems.Count > 0) throw new Exception(string.Join(" | ", problems));
+    }
+
+    /// <summary>
+    /// The desktop key FILE (DotNetCrypto, on the test server, in a throwaway KeyStoreDirectory): it sits at
+    /// KeyStoreDirectory/ed25519/hex(name).key and DefaultKeyStoreDirectory is under the user's local app data; on Windows the
+    /// file is DPAPI-encrypted (neither the PKCS#8, the seed nor the public key appear in it, and DPAPI with the name as
+    /// entropy decrypts it to the PKCS#8), a copy under another name and a "no protection" downgrade are refused; off Windows
+    /// it is 0600 in a 0700 folder; a tampered file is refused; no temporary file is left; delete removes the file.
+    /// </summary>
+    [TestMethod]
+    public async Task Desktop_KeyStore_FileIsProtected()
+    {
+        var problems = await Http.GetFromJsonAsync<List<string>>("api/CryptographyTest/KeyStoreDesktopFileProbe")
+            ?? throw new Exception("the server probe returned nothing");
+        if (problems.Count > 0) throw new Exception(string.Join(" | ", problems));
+    }
+
+    /// <summary>
+    /// What the browser actually wrote to IndexedDB: for WebCrypto keys the record holds CryptoKey OBJECTS (structured clone),
+    /// never key bytes. Reads the library's database directly (not through the library) for a non-extractable pair, an
+    /// extractable pair and a public-only key: publicKey is a CryptoKey of type "public"; privateKey is a CryptoKey of type
+    /// "private" with the saved extractability (absent for the public-only key); no "pkcs8" or "spki" property exists.
+    /// </summary>
+    [TestMethod]
+    public async Task KeyStore_Browser_StoresCryptoKeysNotBytes()
+    {
+        if (!await BrowserWASMCrypto.IsWebCryptoEd25519SupportedAsync())
+            throw new Exception("the WebCrypto Ed25519 probe says unsupported, but this harness's Chromium (137+) and Firefox (129+) support it");
+        var prefix = "raw-" + Guid.NewGuid().ToString("N")[..8] + "-";
+        var cases = new List<(string Name, bool Private, bool Extractable)>();
+        try
+        {
+            using var nonExtractable = await BrowserWASMCrypto.GenerateEd25519Key(false);
+            using var extractable = await BrowserWASMCrypto.GenerateEd25519Key(true);
+            using var publicOnly = await BrowserWASMCrypto.ImportEd25519Key(await BrowserWASMCrypto.ExportPublicKeySpki(extractable));
+            foreach (var (key, name, isPrivate, isExtractable) in new[] { (nonExtractable, "nonextractable", true, false), (extractable, "extractable", true, true), (publicOnly, "publiconly", false, false) })
+            {
+                await BrowserWASMCrypto.SaveEd25519KeyAsync(key, prefix + name);
+                cases.Add((prefix + name, isPrivate, isExtractable));
+            }
+            var problems = new List<string>();
+            foreach (var (name, isPrivate, isExtractable) in cases)
+            {
+                using var record = await ReadRawKeyRecord(name);
+                if (record == null) { problems.Add($"{name}: no record in IndexedDB after save"); continue; }
+                var jsRef = record.JSRef!;
+                foreach (var bytesProperty in new[] { "pkcs8", "spki" })
+                    if (jsRef.Has(bytesProperty)) problems.Add($"{name}: the record has a '{bytesProperty}' property (key BYTES stored, not the CryptoKey)");
+                using var publicKey = jsRef.Get<SpawnDev.SpawnJS.JSObjects.CryptoKey?>("publicKey");
+                if (publicKey == null || !publicKey.JSRefIs("CryptoKey") || publicKey.Type != "public") problems.Add($"{name}: publicKey is not a public CryptoKey");
+                using var privateKey = jsRef.Get<SpawnDev.SpawnJS.JSObjects.CryptoKey?>("privateKey");
+                if (!isPrivate)
+                {
+                    if (privateKey != null) problems.Add($"{name}: a public-only key was stored WITH a privateKey");
+                    continue;
+                }
+                if (privateKey == null || !privateKey.JSRefIs("CryptoKey") || privateKey.Type != "private") { problems.Add($"{name}: privateKey is not a private CryptoKey"); continue; }
+                if (privateKey.Extractable != isExtractable) problems.Add($"{name}: the stored privateKey has extractable {privateKey.Extractable}, saved {isExtractable}");
+            }
+            if (problems.Count > 0) throw new Exception(string.Join(" | ", problems));
+        }
+        finally
+        {
+            foreach (var c in cases) await BrowserWASMCrypto.DeleteKeyAsync(c.Name);
+        }
+    }
+
+    /// <summary>
+    /// The managed fallback (a browser without WebCrypto Ed25519; forced here with ForceManagedEd25519ForTesting). A
+    /// NON-extractable managed key has no CryptoKey to clone, so saving it would put its private key bytes in IndexedDB where
+    /// any script on the origin can read them: it is refused (InvalidOperationException, ManagedNonExtractableSaveMessage)
+    /// and nothing is written. An extractable managed key is stored as SPKI + PKCS#8 and loads as a managed key on a managed
+    /// instance and as a WebCrypto key on a normal instance, both the same key. A public-only managed key stores only its SPKI.
+    /// </summary>
+    [TestMethod]
+    public async Task KeyStore_Browser_ManagedFallback()
+    {
+        var managed = new BrowserWASMCrypto(JS) { ForceManagedEd25519ForTesting = true };
+        var prefix = "managed-" + Guid.NewGuid().ToString("N")[..8] + "-";
+        var names = new[] { prefix + "nonextractable", prefix + "extractable", prefix + "publiconly" };
+        try
+        {
+            using (var key = await managed.GenerateEd25519Key(false))
+            {
+                if (key is not SpawnDev.SpawnJS.Cryptography.DotNet.DotNetEd25519Key) throw new Exception($"the forced instance generated a {key.GetType().Name}");
+                try
+                {
+                    await managed.SaveEd25519KeyAsync(key, names[0]);
+                    throw new Exception("a NON-extractable managed key was SAVED (its private key bytes would sit in IndexedDB)");
+                }
+                catch (InvalidOperationException ex) when (ex.Message == BrowserWASMCrypto.ManagedNonExtractableSaveMessage) { }
+                using var after = await new BrowserWASMCrypto(JS).LoadEd25519KeyAsync(names[0]);
+                if (after != null) throw new Exception("the refused key was written anyway");
+            }
+
+            using var extractable = await managed.GenerateEd25519Key(true);
+            if (!extractable.HasPrivateKey) throw new Exception("a managed generated key reports HasPrivateKey false");
+            await managed.SaveEd25519KeyAsync(extractable, names[1]);
+            using (var record = await ReadRawKeyRecord(names[1]))
+            {
+                if (record == null) throw new Exception("no record after saving the extractable managed key");
+                if (record.JSRef!.Get<string?>("kind") != "managed") throw new Exception("the managed key's record is not kind 'managed'");
+                using var pkcs8 = record.JSRef!.Get<SpawnDev.SpawnJS.JSObjects.Uint8Array?>("pkcs8");
+                var exportedPkcs8 = await managed.ExportPrivateKeyPkcs8(extractable);
+                if (pkcs8 == null || !pkcs8.ReadBytes().SequenceEqual(exportedPkcs8)) throw new Exception("the managed record does not hold the key's PKCS#8");
+            }
+            using (var loaded = await new BrowserWASMCrypto(JS) { ForceManagedEd25519ForTesting = true }.LoadEd25519KeyAsync(names[1]) ?? throw new Exception("the managed key did not load on a managed instance"))
+            {
+                if (loaded is not SpawnDev.SpawnJS.Cryptography.DotNet.DotNetEd25519Key) throw new Exception($"a managed instance loaded a {loaded.GetType().Name}");
+                if (!loaded.HasPrivateKey || !loaded.Extractable) throw new Exception("the loaded managed key lost its private key or its extractability");
+                if (!await managed.Verify(extractable, TestMessageBytes, await managed.Sign(loaded, TestMessageBytes))) throw new Exception("the managed key loaded on a managed instance is not the saved key");
+            }
+            using (var loaded = await new BrowserWASMCrypto(JS).LoadEd25519KeyAsync(names[1]) ?? throw new Exception("the managed key did not load on a WebCrypto instance"))
+            {
+                if (loaded is not SpawnDev.SpawnJS.Cryptography.BrowserWASM.BrowserWASMEd25519Key) throw new Exception($"a WebCrypto instance loaded a {loaded.GetType().Name}");
+                if (!await managed.Verify(extractable, TestMessageBytes, await BrowserWASMCrypto.Sign(loaded, TestMessageBytes))) throw new Exception("the managed key loaded on a WebCrypto instance is not the saved key");
+            }
+
+            using var publicOnly = await managed.ImportEd25519Key(await managed.ExportPublicKeySpki(extractable));
+            if (publicOnly.HasPrivateKey) throw new Exception("a managed public-only key reports HasPrivateKey true");
+            await managed.SaveEd25519KeyAsync(publicOnly, names[2]);
+            using (var record = await ReadRawKeyRecord(names[2]))
+            {
+                if (record == null) throw new Exception("no record after saving the public-only managed key");
+                if (record.JSRef!.Has("pkcs8")) throw new Exception("a public-only managed key was stored with a pkcs8");
+            }
+            using var loadedPublic = await new BrowserWASMCrypto(JS) { ForceManagedEd25519ForTesting = true }.LoadEd25519KeyAsync(names[2]) ?? throw new Exception("the public-only managed key did not load");
+            if (loadedPublic.HasPrivateKey) throw new Exception("the loaded public-only managed key reports HasPrivateKey true");
+            if (!await managed.Verify(loadedPublic, TestMessageBytes, await managed.Sign(extractable, TestMessageBytes))) throw new Exception("the loaded public-only managed key did not verify");
+        }
+        finally
+        {
+            foreach (var name in names) await BrowserWASMCrypto.DeleteKeyAsync(name);
+        }
+    }
+
+    /// <summary>
+    /// First half of the page-reload test: saves a fresh NON-extractable WebCrypto key under KeyStoreReloadTests.ReloadKeyName
+    /// and gives its SPKI to the test server. The harness then loads /keystore-reload (a new page: new WASM runtime, new JS
+    /// context), where KeyStore_Browser_LoadAfterPageReload loads the key and checks it against that SPKI.
+    /// </summary>
+    [TestMethod]
+    public async Task KeyStore_Browser_SaveForPageReload()
+    {
+        if (!await BrowserWASMCrypto.IsWebCryptoEd25519SupportedAsync())
+            throw new Exception("the WebCrypto Ed25519 probe says unsupported, but this harness's Chromium (137+) and Firefox (129+) support it");
+        await BrowserWASMCrypto.DeleteKeyAsync(KeyStoreReloadTests.ReloadKeyName);
+        using var key = await BrowserWASMCrypto.GenerateEd25519Key(false);
+        await BrowserWASMCrypto.SaveEd25519KeyAsync(key, KeyStoreReloadTests.ReloadKeyName);
+        var stored = await PostAndReadAsync<bool>("api/CryptographyTest/ReloadSpki", await BrowserWASMCrypto.ExportPublicKeySpki(key));
+        if (!stored) throw new Exception("the test server did not take the SPKI");
+    }
+
+    /// <summary>The raw IndexedDB record the library saved under <paramref name="name"/> (null when none), read without the library.</summary>
+    async Task<SpawnDev.SpawnJS.SpawnJSObject?> ReadRawKeyRecord(string name)
+    {
+        using var factory = JS.Get<SpawnDev.SpawnJS.JSObjects.IDBFactory>("indexedDB");
+        // the library created the database when the key was saved; open its current version (no upgrade handler: this
+        // reader never changes the schema)
+        using var db = await factory.OpenAsync(BrowserWASMCrypto.KeyStoreDatabaseName);
+        try
+        {
+            using var tx = db.Transaction(BrowserWASMCrypto.Ed25519KeyStoreName, "readonly");
+            using var store = tx.ObjectStore<string, SpawnDev.SpawnJS.SpawnJSObject?>(BrowserWASMCrypto.Ed25519KeyStoreName);
+            return await store.GetAsync(name);
+        }
+        finally
+        {
+            db.Close();
+        }
+    }
+
     // ==================== Helpers for HTTP calls ====================
     class CrossPlatformSignResult
     {

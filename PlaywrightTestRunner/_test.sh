@@ -5,8 +5,8 @@ set -e
 TestProjectDirName="BrowserWasmDemo"
 export TestProjectDirName="$TestProjectDirName"
 
-# The page that serves the unit tests
-UnitTestPage="tests"
+# The pages that serve the unit tests, in order (keystore-reload checks a key saved by tests, after a page load)
+UnitTestPage="tests,keystore-reload"
 export UnitTestPage="$UnitTestPage"
 
 # save the original directory

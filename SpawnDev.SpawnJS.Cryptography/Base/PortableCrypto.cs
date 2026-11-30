@@ -286,6 +286,65 @@ namespace SpawnDev.SpawnJS.Cryptography
         /// <param name="signature"></param>
         /// <returns></returns>
         public abstract Task<bool> Verify(PortableEd25519Key key, byte[] data, byte[] signature);
+        // Key persistence
+        /// <summary>
+        /// Saves an Ed25519 key in this platform's key store under <paramref name="name"/>, replacing any key saved under that
+        /// name, so <see cref="LoadEd25519KeyAsync(string)"/> can return it after a restart. The write is atomic: a reader sees
+        /// the old key or the new one, never a partial one.<br/>
+        /// Browser (<see cref="BrowserWASMCrypto"/>): a WebCrypto key is stored as its CryptoKey objects by structured clone in
+        /// IndexedDB (database "SpawnDev.SpawnJS.Cryptography.Keys", store "ed25519"); it is never exported, so a key created
+        /// with extractable: false is still non-extractable when loaded. A managed-fallback key (no WebCrypto Ed25519 in this
+        /// browser) is stored as its SPKI and PKCS#8 bytes, which only an extractable key allows: a non-extractable managed key
+        /// is refused with InvalidOperationException.<br/>
+        /// Desktop (<see cref="DotNetCrypto"/>): a per-user file under <see cref="DotNetCrypto.KeyStoreDirectory"/>, encrypted with
+        /// DPAPI (CurrentUser) on Windows and owner-only (0600) on Linux and macOS. Non-extractable keys are stored too: the
+        /// bytes go only to the library's own store, never to the caller, and the loaded key is again non-extractable.<br/>
+        /// A public-only key (<see cref="PortableEd25519Key.HasPrivateKey"/> false) can be saved, for example to pin a peer's key.
+        /// See the README section "Key persistence" for the security model of each platform.
+        /// </summary>
+        /// <param name="key">The key to save.</param>
+        /// <param name="name">1 to 100 characters from A-Z, a-z, 0-9, '.', '_' and '-', not starting with '.'. Names are
+        /// case-sensitive on every platform.</param>
+        /// <exception cref="ArgumentException">The name is invalid, or the key does not belong to this platform.</exception>
+        /// <exception cref="InvalidOperationException">Browser only: the key is a non-extractable managed-fallback key, which
+        /// the browser cannot store without writing its private key bytes where any script on the origin can read them.</exception>
+        public abstract Task SaveEd25519KeyAsync(PortableEd25519Key key, string name);
+        /// <summary>
+        /// Loads the Ed25519 key saved under <paramref name="name"/> by <see cref="SaveEd25519KeyAsync(PortableEd25519Key, string)"/>,
+        /// with the extractability and the private / public-only state it was saved with. Returns null when no key is saved
+        /// under that name. The caller owns (and disposes) the returned key.
+        /// </summary>
+        /// <param name="name">The name the key was saved under (see <see cref="SaveEd25519KeyAsync(PortableEd25519Key, string)"/>).</param>
+        /// <exception cref="ArgumentException">The name is invalid.</exception>
+        /// <exception cref="System.Security.Cryptography.CryptographicException">The stored key is corrupt, was not written by
+        /// this library, or (desktop) cannot be decrypted by this user.</exception>
+        public abstract Task<PortableEd25519Key?> LoadEd25519KeyAsync(string name);
+        /// <summary>
+        /// Deletes the key saved under <paramref name="name"/>. Returns true when a key was deleted, false when none was saved
+        /// under that name.
+        /// </summary>
+        /// <param name="name">The name the key was saved under.</param>
+        /// <exception cref="ArgumentException">The name is invalid.</exception>
+        public abstract Task<bool> DeleteKeyAsync(string name);
+        /// <summary>The longest key name <see cref="SaveEd25519KeyAsync(PortableEd25519Key, string)"/> accepts.</summary>
+        public const int MaxKeyNameLength = 100;
+        /// <summary>
+        /// Throws ArgumentException unless <paramref name="name"/> is a valid key store name: 1 to <see cref="MaxKeyNameLength"/>
+        /// characters from A-Z, a-z, 0-9, '.', '_' and '-', not starting with '.'. The same rule on every platform, so a name
+        /// that works in the browser works on desktop (where it becomes part of a file name).
+        /// </summary>
+        protected static void ValidateKeyName(string name)
+        {
+            if (name == null) throw new ArgumentNullException(nameof(name));
+            if (name.Length == 0 || name.Length > MaxKeyNameLength)
+                throw new ArgumentException($"A key name must be 1 to {MaxKeyNameLength} characters long (got {name.Length}).", nameof(name));
+            if (name[0] == '.') throw new ArgumentException("A key name must not start with '.'.", nameof(name));
+            foreach (var c in name)
+            {
+                if (!(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '.' or '_' or '-'))
+                    throw new ArgumentException($"A key name may contain only A-Z, a-z, 0-9, '.', '_' and '-' (found '{c}' (U+{(int)c:X4})).", nameof(name));
+            }
+        }
         // Random
         /// <summary>
         /// Generate a random byte array

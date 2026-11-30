@@ -22,6 +22,7 @@
 	<ItemGroup>
 		<Compile Include="..\BrowserWasmDemo\Shared\NonExtractableProbe.cs" Link="Shared\NonExtractableProbe.cs" />
 		<Compile Include="..\BrowserWasmDemo\Shared\Ed25519MalformedImportProbe.cs" Link="Shared\Ed25519MalformedImportProbe.cs" />
+		<Compile Include="..\BrowserWasmDemo\Shared\KeyStoreProbe.cs" Link="Shared\KeyStoreProbe.cs" />
 	</ItemGroup>
 
 	<ItemGroup>
