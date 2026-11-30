@@ -33,6 +33,9 @@
     [Inject]
     HttpClient Http { get; set; } = default!;
 
+    [Inject]
+    SpawnDev.SpawnJS.SpawnJSRuntime JS { get; set; } = default!;
+
     List<Assembly>? Assemblies = new List<Assembly>();
     List<Type>? Types = new List<Type>();
 
@@ -44,6 +47,119 @@
         Types = new List<Type> { this.GetType() };
     }
     object? TestTypeResolver(Type testType) => testType == this.GetType() ? this : null;
+
+    // ************************************ Ed25519 support decision ************************************
+    // First in the table on purpose: in a fresh page this is the first Ed25519 call, exactly where a peer's malformed key
+    // used to land. (The guard does not depend on the order: before the fix ANY failed WebCrypto import, first or not,
+    // flipped the process-wide flag to the managed fallback.)
+
+    /// <summary>
+    /// A malformed key from a remote peer must not downgrade the runtime to the managed Ed25519 fallback. Import a malformed
+    /// SPKI and a malformed PKCS8 (both must throw CryptographicException), THEN generate a non-extractable key: it must still
+    /// be a WebCrypto key (BrowserWASMEd25519Key) whose PKCS8 export is refused, and it must sign and verify. Before the fix
+    /// the failed import set the static _ed25519Supported = false and every later key was a managed DotNetEd25519Key.
+    /// </summary>
+    [TestMethod]
+    public async Task Ed25519_MalformedPeerKey_DoesNotDowngradeToManaged()
+    {
+        if (!await BrowserWASMCrypto.IsWebCryptoEd25519SupportedAsync())
+            throw new Exception("the WebCrypto Ed25519 probe says unsupported, but this harness's Chromium (137+) and Firefox (129+) support it");
+        using (var good = await BrowserWASMCrypto.GenerateEd25519Key(true))
+        {
+            var spki = await BrowserWASMCrypto.ExportPublicKeySpki(good);
+            var pkcs8 = await BrowserWASMCrypto.ExportPrivateKeyPkcs8(good);
+            await ExpectCryptographicException("malformed SPKI", "Invalid Ed25519 SPKI", () => BrowserWASMCrypto.ImportEd25519Key(spki.Take(spki.Length - 1).ToArray()));
+            await ExpectCryptographicException("malformed PKCS8", "Invalid Ed25519 PKCS8", () => BrowserWASMCrypto.ImportEd25519Key(spki, pkcs8.Take(pkcs8.Length - 1).ToArray(), false));
+        }
+        if (!await BrowserWASMCrypto.IsWebCryptoEd25519SupportedAsync())
+            throw new Exception("a failed import changed the WebCrypto Ed25519 support decision to unsupported");
+        using var deviceKey = await BrowserWASMCrypto.GenerateEd25519Key(false);
+        if (deviceKey is not SpawnDev.SpawnJS.Cryptography.BrowserWASM.BrowserWASMEd25519Key)
+            throw new Exception($"after a malformed import, a non-extractable key was generated as {deviceKey.GetType().Name}, not a WebCrypto BrowserWASMEd25519Key: the runtime was downgraded to the managed fallback");
+        try
+        {
+            await BrowserWASMCrypto.ExportPrivateKeyPkcs8(deviceKey);
+            throw new Exception("a non-extractable key EXPORTED its private key");
+        }
+        catch (InvalidOperationException ex) when (ex.Message == PortableKey.NotExtractableMessage("Ed25519", "private key")) { }
+        var signature = await BrowserWASMCrypto.Sign(deviceKey, TestMessageBytes);
+        if (!await BrowserWASMCrypto.Verify(deviceKey, TestMessageBytes, signature)) throw new Exception("the WebCrypto key's signature did not verify");
+    }
+
+    /// <summary>
+    /// The managed fallback (what a browser without WebCrypto Ed25519 gets), end to end, in a browser that has WebCrypto
+    /// Ed25519: a separate BrowserWASMCrypto with the internal test hook ForceManagedEd25519ForTesting. Generate, sign, verify,
+    /// export/import (public and pair), non-extractable export refused, malformed imports throw the same
+    /// CryptographicException, and its signatures interoperate with WebCrypto keys and with DotNetCrypto on the server.
+    /// The hook is per instance: the injected instance must still use WebCrypto afterwards.
+    /// </summary>
+    [TestMethod]
+    public async Task Ed25519_ManagedFallback_EndToEnd()
+    {
+        var managed = new BrowserWASMCrypto(JS) { ForceManagedEd25519ForTesting = true };
+        if (await managed.IsWebCryptoEd25519SupportedAsync()) throw new Exception("the forced instance reports WebCrypto Ed25519");
+        string KindOf(PortableEd25519Key k) => k.GetType().Name;
+        void ExpectManaged(PortableEd25519Key k, string what) { if (k is not SpawnDev.SpawnJS.Cryptography.DotNet.DotNetEd25519Key) throw new Exception($"{what}: expected a managed DotNetEd25519Key, got {KindOf(k)}"); }
+
+        using var key = await managed.GenerateEd25519Key(true);
+        ExpectManaged(key, "generate");
+        var spki = await managed.ExportPublicKeySpki(key);
+        var pkcs8 = await managed.ExportPrivateKeyPkcs8(key);
+        if (spki.Length != 44 || pkcs8.Length != 48) throw new Exception($"managed export sizes SPKI {spki.Length} / PKCS8 {pkcs8.Length}, expected 44 / 48");
+        var signature = await managed.Sign(key, TestMessageBytes);
+        if (signature.Length != 64 || !await managed.Verify(key, TestMessageBytes, signature)) throw new Exception("managed sign/verify failed");
+        if (await managed.Verify(key, Encoding.UTF8.GetBytes("Wrong message"), signature)) throw new Exception("managed verify accepted a wrong message");
+
+        using var pub = await managed.ImportEd25519Key(spki);
+        ExpectManaged(pub, "public import");
+        if (!await managed.Verify(pub, TestMessageBytes, signature)) throw new Exception("managed imported public key did not verify");
+
+        using var pair = await managed.ImportEd25519Key(spki, pkcs8, false);
+        ExpectManaged(pair, "pair import");
+        if (!await managed.Verify(key, TestMessageBytes, await managed.Sign(pair, TestMessageBytes))) throw new Exception("the imported private key is not the same key");
+        using var generatedNonExtractable = await managed.GenerateEd25519Key(false);
+        ExpectManaged(generatedNonExtractable, "generate non-extractable");
+        foreach (var (what, k) in new[] { ("imported", pair), ("generated", generatedNonExtractable) })
+        {
+            try
+            {
+                await managed.ExportPrivateKeyPkcs8(k);
+                throw new Exception($"a managed {what} non-extractable key EXPORTED its private key");
+            }
+            catch (InvalidOperationException ex) when (ex.Message == PortableKey.NotExtractableMessage("Ed25519", "private key")) { }
+        }
+
+        // malformed imports: the identical contract the WebCrypto path and desktop keep
+        var problems = BrowserWasmDemo.Shared.Ed25519MalformedImportProbe.Problems("browser managed fallback", await BrowserWasmDemo.Shared.Ed25519MalformedImportProbe.RunAsync(managed));
+        if (problems.Count > 0) throw new Exception(string.Join(" | ", problems));
+
+        // interop: managed <-> WebCrypto in the same browser, and managed -> DotNetCrypto on the server
+        using var webCryptoPub = await BrowserWASMCrypto.ImportEd25519Key(spki);
+        if (webCryptoPub is not SpawnDev.SpawnJS.Cryptography.BrowserWASM.BrowserWASMEd25519Key) throw new Exception($"the hook leaked: the injected instance imported a {KindOf(webCryptoPub)}");
+        if (!await BrowserWASMCrypto.Verify(webCryptoPub, TestMessageBytes, signature)) throw new Exception("WebCrypto did not verify the managed signature");
+        using var webCryptoKey = await BrowserWASMCrypto.GenerateEd25519Key(true);
+        using var webCryptoKeyAsManaged = await managed.ImportEd25519Key(await BrowserWASMCrypto.ExportPublicKeySpki(webCryptoKey));
+        if (!await managed.Verify(webCryptoKeyAsManaged, TestMessageBytes, await BrowserWASMCrypto.Sign(webCryptoKey, TestMessageBytes))) throw new Exception("managed did not verify the WebCrypto signature");
+        var serverVerified = await PostAndReadAsync<bool>("api/CryptographyTest/Ed25519Verify", new { Data = TestMessageBytes, Signature = signature, PublicKeySpki = spki });
+        if (!serverVerified) throw new Exception("DotNetCrypto on the server did not verify the managed fallback's signature");
+    }
+
+    async Task ExpectCryptographicException(string what, string messagePrefix, Func<Task<PortableEd25519Key>> import)
+    {
+        try
+        {
+            using var k = await import();
+        }
+        catch (CryptographicException ex) when (ex.Message.StartsWith(messagePrefix, StringComparison.Ordinal))
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            throw new Exception($"{what}: threw {ex.GetType().FullName}: '{ex.Message}', expected CryptographicException: '{messagePrefix}...'");
+        }
+        throw new Exception($"{what}: a malformed key was IMPORTED");
+    }
 
     // ************************************ Generate, Export, Import ************************************
     // SpawnDev.SpawnJS.Cryptography has one browser implementation, so these round-trip a key through
@@ -389,6 +505,31 @@
             if (!b.ExpectExported && (b.ExceptionType != s.ExceptionType || b.Message != s.Message))
                 problems.Add($"{b.Case}: the platforms refused differently (browser {b.ExceptionType}: '{b.Message}'; desktop {s.ExceptionType}: '{s.Message}')");
         }
+        if (problems.Count > 0) throw new Exception(string.Join(" | ", problems));
+    }
+
+    /// <summary>
+    /// Malformed Ed25519 SPKI / PKCS8 imports throw CryptographicException naming the bad part, on both platforms: the
+    /// identical probe (BrowserWasmDemo/Shared/Ed25519MalformedImportProbe.cs) runs here on BrowserWASMCrypto (WebCrypto
+    /// path) and on the test server on DotNetCrypto. Before the fix the browser swallowed the WebCrypto DataError and
+    /// downgraded the whole runtime to the managed fallback. The X25519-OID cases matter beyond consistency: Firefox 144's
+    /// WebCrypto imports them as Ed25519 keys (the spec requires a DataError), so the library validates the RFC 8410
+    /// encoding itself on every platform.
+    /// </summary>
+    [TestMethod]
+    public async Task CrossPlatform_Ed25519_MalformedImport_Throws()
+    {
+        if (!await BrowserWASMCrypto.IsWebCryptoEd25519SupportedAsync())
+            throw new Exception("the WebCrypto Ed25519 probe says unsupported, but this harness's Chromium (137+) and Firefox (129+) support it");
+        var browser = await BrowserWasmDemo.Shared.Ed25519MalformedImportProbe.RunAsync(BrowserWASMCrypto);
+        var server = await Http.GetFromJsonAsync<List<BrowserWasmDemo.Shared.MalformedImportAttempt>>("api/CryptographyTest/Ed25519MalformedImportProbe")
+            ?? throw new Exception("the server probe returned nothing");
+        var problems = BrowserWasmDemo.Shared.Ed25519MalformedImportProbe.Problems("browser", browser);
+        problems.AddRange(BrowserWasmDemo.Shared.Ed25519MalformedImportProbe.Problems("desktop", server));
+        for (int i = 0; i < Math.Min(browser.Count, server.Count); i++)
+            if (browser[i].Case != server[i].Case) problems.Add($"case order differs: '{browser[i].Case}' vs '{server[i].Case}'");
+        if (!await BrowserWASMCrypto.IsWebCryptoEd25519SupportedAsync())
+            problems.Add("the malformed imports changed the WebCrypto Ed25519 support decision to unsupported");
         if (problems.Count > 0) throw new Exception(string.Join(" | ", problems));
     }
 

@@ -36,4 +36,9 @@
 		<PackageReference Include="SpawnDev.SpawnJS" Version="3.0.12" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<!-- The browser test page sets BrowserWASMCrypto.ForceManagedEd25519ForTesting (internal) to test the managed Ed25519 fallback in a browser that has WebCrypto Ed25519. -->
+		<InternalsVisibleTo Include="BrowserWasmDemo" />
+	</ItemGroup>
+
 </Project>

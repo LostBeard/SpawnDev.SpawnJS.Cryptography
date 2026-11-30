@@ -17,12 +17,14 @@ namespace SpawnDev.SpawnJS.Cryptography.DotNet
         /// The named curve
         /// </summary>
         public override string NamedCurve => $"P-{Key.KeySize}";
+        /// <summary>A key with the given extractability (see <see cref="PortableKey.Extractable"/>).</summary>
+        /// <param name="key"></param>
+        /// <param name="extractable">false = the secret or private key can never be exported.</param>
+        public DotNetECDHKey(ECDiffieHellman key, bool extractable) : this(key) { Extractable = extractable; }
         /// <summary>
-        /// Create a new instance
+        /// Create a new instance (extractable)
         /// </summary>
         /// <param name="key"></param>
-        /// <summary>A key with the given extractability (see <see cref="PortableKey.Extractable"/>).</summary>
-        public DotNetECDHKey(ECDiffieHellman key, bool extractable) : this(key) { Extractable = extractable; }
         public DotNetECDHKey(ECDiffieHellman key)
         {
             Key = key;

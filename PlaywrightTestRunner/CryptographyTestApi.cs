@@ -84,6 +84,9 @@ namespace PlaywrightTestRunner
 
             // DotNetCrypto's side of CrossPlatform_NonExtractable_SameRefusal: the identical probe the browser runs.
             api.MapGet("/NonExtractableProbe", async () => await BrowserWasmDemo.Shared.NonExtractableProbe.RunAsync(crypto));
+
+            // DotNetCrypto's side of CrossPlatform_Ed25519_MalformedImport_Throws: the identical probe the browser runs.
+            api.MapGet("/Ed25519MalformedImportProbe", async () => await BrowserWasmDemo.Shared.Ed25519MalformedImportProbe.RunAsync(crypto));
         }
     }
 

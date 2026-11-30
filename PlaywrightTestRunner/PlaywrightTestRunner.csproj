@@ -21,6 +21,7 @@
 	<!-- The same probe the browser runs (BrowserWasmDemo/Shared), so CrossPlatform_NonExtractable compares identical code. -->
 	<ItemGroup>
 		<Compile Include="..\BrowserWasmDemo\Shared\NonExtractableProbe.cs" Link="Shared\NonExtractableProbe.cs" />
+		<Compile Include="..\BrowserWasmDemo\Shared\Ed25519MalformedImportProbe.cs" Link="Shared\Ed25519MalformedImportProbe.cs" />
 	</ItemGroup>
 
 	<ItemGroup>

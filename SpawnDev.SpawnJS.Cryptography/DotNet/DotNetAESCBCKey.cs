@@ -16,12 +16,14 @@ namespace SpawnDev.SpawnJS.Cryptography.DotNet
         /// The key size
         /// </summary>
         public override int KeySize => Key?.KeySize ?? 0;
+        /// <summary>A key with the given extractability (see <see cref="PortableKey.Extractable"/>).</summary>
+        /// <param name="key"></param>
+        /// <param name="extractable">false = the secret or private key can never be exported.</param>
+        public DotNetAESCBCKey(Aes key, bool extractable) : this(key) { Extractable = extractable; }
         /// <summary>
-        /// Creates a new instance
+        /// Creates a new instance (extractable)
         /// </summary>
         /// <param name="key"></param>
-        /// <summary>A key with the given extractability (see <see cref="PortableKey.Extractable"/>).</summary>
-        public DotNetAESCBCKey(Aes key, bool extractable) : this(key) { Extractable = extractable; }
         public DotNetAESCBCKey(Aes key)
         {
             Key = key;

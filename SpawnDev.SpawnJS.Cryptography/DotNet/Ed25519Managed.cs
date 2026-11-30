@@ -251,8 +251,10 @@ internal static class Ed25519Managed
             var rhs = Add(R, ScalarMul(in A, k));
             return EncodePoint(lhs).AsSpan().SequenceEqual(EncodePoint(rhs));
         }
-        catch
+        catch (CryptographicException)
         {
+            // DecodePoint rejected R or A (not a valid curve point): the signature does not verify. Only that: a catch-all
+            // here turned any bug in this code into a silent "invalid signature".
             return false;
         }
     }
@@ -289,23 +291,44 @@ internal static class Ed25519Managed
         return result;
     }
 
-    /// <summary>Decode SubjectPublicKeyInfo → 32-byte public key</summary>
-    public static byte[] DecodeSpki(byte[] spki)
+    /// <summary>
+    /// Throws CryptographicException unless <paramref name="spki"/> is the RFC 8410 Ed25519 SubjectPublicKeyInfo (OID
+    /// 1.3.101.112, 32-byte key). Every platform runs this before importing, the browser too, so all accept the same input:
+    /// Firefox 144's WebCrypto imports an SPKI carrying the X25519 OID (1.3.101.110) as an Ed25519 key, where the WebCrypto
+    /// spec requires a DataError.
+    /// </summary>
+    public static void ValidateSpki(byte[] spki)
     {
         if (spki.Length != SpkiPrefix.Length + 32)
             throw new CryptographicException($"Invalid Ed25519 SPKI length: {spki.Length}");
         if (!spki.AsSpan(0, SpkiPrefix.Length).SequenceEqual(SpkiPrefix))
             throw new CryptographicException("Invalid Ed25519 SPKI header");
+    }
+
+    /// <summary>
+    /// Throws CryptographicException unless <paramref name="pkcs8"/> is the RFC 8410 Ed25519 PrivateKeyInfo (version 0,
+    /// OID 1.3.101.112, 32-byte seed). Run on every platform before importing (see <see cref="ValidateSpki"/>; Firefox 144
+    /// also imports a PKCS8 carrying the X25519 OID as Ed25519).
+    /// </summary>
+    public static void ValidatePkcs8(byte[] pkcs8)
+    {
+        if (pkcs8.Length != Pkcs8Prefix.Length + 32)
+            throw new CryptographicException($"Invalid Ed25519 PKCS8 length: {pkcs8.Length}");
+        if (!pkcs8.AsSpan(0, Pkcs8Prefix.Length).SequenceEqual(Pkcs8Prefix))
+            throw new CryptographicException("Invalid Ed25519 PKCS8 header");
+    }
+
+    /// <summary>Decode SubjectPublicKeyInfo → 32-byte public key</summary>
+    public static byte[] DecodeSpki(byte[] spki)
+    {
+        ValidateSpki(spki);
         return spki[SpkiPrefix.Length..];
     }
 
     /// <summary>Decode PKCS#8 PrivateKeyInfo → 32-byte seed</summary>
     public static byte[] DecodePkcs8(byte[] pkcs8)
     {
-        if (pkcs8.Length != Pkcs8Prefix.Length + 32)
-            throw new CryptographicException($"Invalid Ed25519 PKCS8 length: {pkcs8.Length}");
-        if (!pkcs8.AsSpan(0, Pkcs8Prefix.Length).SequenceEqual(Pkcs8Prefix))
-            throw new CryptographicException("Invalid Ed25519 PKCS8 header");
+        ValidatePkcs8(pkcs8);
         return pkcs8[Pkcs8Prefix.Length..];
     }
 
