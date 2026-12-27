@@ -4,8 +4,8 @@
 		<TargetFrameworks>net10.0</TargetFrameworks>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
-		<Version>2.2.2</Version>
-		<PackageReleaseNotes>v2.2.2 - Depends on SpawnDev.SpawnJS 3.0.13. Full history: README.md</PackageReleaseNotes>
+		<Version>2.2.3</Version>
+		<PackageReleaseNotes>v2.2.3 - Depends on SpawnDev.SpawnJS 3.0.22 and System.Security.Cryptography.ProtectedData 10.0.16.</PackageReleaseNotes>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 		<GenerateDocumentationFile>true</GenerateDocumentationFile>
 		<EmbedAllSources>true</EmbedAllSources>
@@ -33,9 +33,9 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="SpawnDev.SpawnJS" Version="3.0.13" />
+		<PackageReference Include="SpawnDev.SpawnJS" Version="3.0.22" />
 		<!-- DotNetCrypto.SaveEd25519KeyAsync encrypts saved keys with DPAPI on Windows (CurrentUser scope). -->
-		<PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+		<PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
 	</ItemGroup>
 
 	<ItemGroup>
